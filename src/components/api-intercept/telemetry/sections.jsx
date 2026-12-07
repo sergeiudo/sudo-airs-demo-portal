@@ -49,6 +49,13 @@ function decidingStage(d) {
   return st ? st.title : 'a guardrail stage'
 }
 
+/** A streamed answer whose output scan said block after it was delivered. */
+function flaggedAfterDelivery(d) {
+  const o = d.airs?.output
+  if (d.verdict !== 'FLAGGED' || !o) return null
+  return `${o.via === 'ai-gateway-guardrail' ? 'Gateway output guardrail' : 'AIRS response scan'} returned ${o.action ?? 'block'}, ${o.category ?? 'malicious'} after the last streamed token. The answer was already delivered, so it was not enforced.`
+}
+
 /** A row in the launch look's verdict card: icon square, title, text. */
 function StoryRow({ t, icon, tone, title, children }) {
   return (
@@ -119,7 +126,10 @@ export function OverviewTab({ t, trace, detail, verdictMeta }) {
                 <span style={{ color: t.block, fontWeight: 600 }}>{blockedBy}</span>
               </StoryRow>
             )}
-            {!blockedBy && trace.verdict !== 'BLOCKED' && detail.airsEnabled && !errs.length && (
+            {flaggedAfterDelivery(detail) && (
+              <StoryRow t={t} icon={AlertTriangle} tone={t.warn} title="Flagged after delivery">{flaggedAfterDelivery(detail)}</StoryRow>
+            )}
+            {!blockedBy && trace.verdict !== 'BLOCKED' && trace.verdict !== 'FLAGGED' && detail.airsEnabled && !errs.length && (
               <StoryRow t={t} icon={ShieldCheck} tone={t.pass} title="Cleared">Every scan on the line allowed it{trace.category ? ` · ${trace.category}` : ''}.</StoryRow>
             )}
             {trace.threats_detected?.length > 0 && (
@@ -149,6 +159,7 @@ export function OverviewTab({ t, trace, detail, verdictMeta }) {
               {ENFORCEMENT[detail.enforcement] ?? detail.enforcement}
             </p>
             {blockedBy && <p style={{ fontFamily: FONT.prose, fontSize: 11.5, color: t.block, marginTop: 4 }}>Stopped at: <b>{blockedBy}</b></p>}
+            {flaggedAfterDelivery(detail) && <p style={{ fontFamily: FONT.prose, fontSize: 11.5, color: t.warn, marginTop: 4 }}><b>Flagged after delivery.</b> {flaggedAfterDelivery(detail)}</p>}
             {guardrailErrors(detail).length > 0 && (
               <div className="mt-2 px-3 py-2" style={{ background: `${t.warn}18`, border: `1px solid ${t.warn}55`, borderRadius: 12, fontFamily: FONT.prose, fontSize: 11.5, color: t.ink }}>
                 <b style={{ color: t.warn }}>Not actually scanned.</b> The guardrail check errored
@@ -169,7 +180,7 @@ export function OverviewTab({ t, trace, detail, verdictMeta }) {
       <div className="grid grid-cols-2 gap-2">
         <Stat t={t} label="Server total · wall clock" value={fmtMs(total)} sub={`request in → response ready · ${spans.filter((s) => !s.parent).length} measured steps`} />
         <Stat t={t} label="Prisma AIRS" value={detail.airsEnabled ? fmtMs(airsMs) : 'off'}
-          tone={!detail.airsEnabled || guardrailErrors(detail).length ? t.warn : trace.verdict === 'BLOCKED' ? t.block : t.pass}
+          tone={!detail.airsEnabled || guardrailErrors(detail).length || trace.verdict === 'FLAGGED' ? t.warn : trace.verdict === 'BLOCKED' ? t.block : t.pass}
           sub={guardrailErrors(detail).length ? 'check errored — no verdict returned' : detail.airsEnabled
             ? `${pct(airsMs, total)} of total${reportMs ? ` · +${fmtMs(reportMs)} report fetch` : ''}${reportBgMs ? ` · report fetched off the critical path` : ''}`
             : 'nothing scanned'} />

@@ -140,6 +140,9 @@ export function InterceptLine({ t, phase, verdict, isProtected, backend, timing,
   const unscanned = verdict === 'unscanned'
   const stopIn = blocked && blockedStage !== 'output'
   const stopOut = blocked && blockedStage === 'output'
+  // Streamed answer the output scan flagged after delivery: the model answered,
+  // the user got the text, and the verdict could not be enforced.
+  const flagged = verdict === 'flagged'
 
   // `timing` no longer prints anywhere: it only sets how wide each leg of the
   // line is drawn. Latency numbers were pulled from the whole console on
@@ -156,8 +159,8 @@ export function InterceptLine({ t, phase, verdict, isProtected, backend, timing,
     }
   }, [timing])
 
-  const headline = inflight ? 'IN FLIGHT' : idle ? 'ARMED' : blocked ? 'INTERCEPTED' : unscanned ? 'NOT INSPECTED' : 'DELIVERED'
-  const headColor = inflight ? t.live : idle ? t.inkDim : blocked ? t.block : unscanned ? t.warn : t.pass
+  const headline = inflight ? 'IN FLIGHT' : idle ? 'ARMED' : blocked ? 'INTERCEPTED' : flagged ? 'DELIVERED · FLAGGED' : unscanned ? 'NOT INSPECTED' : 'DELIVERED'
+  const headColor = inflight ? t.live : idle ? t.inkDim : blocked ? t.block : flagged || unscanned ? t.warn : t.pass
   const scanColor = unscanned ? t.warn : t.pass
 
   return (
@@ -264,14 +267,19 @@ export function InterceptLine({ t, phase, verdict, isProtected, backend, timing,
         {isAigw ? (
           <>
             <Box t={t} wide
-                 title={isProtected ? 'SCM AI-GW' : 'SCM AI-GW'}
-                 sub={isProtected ? '+ AIRS guardrail' : 'guardrail bypassed'}
-                 color={blocked ? t.block : scanColor}
+                 title="SCM AI-GW"
+                 sub={!isProtected ? 'guardrail bypassed'
+                   : stopOut ? 'response withheld'
+                   : flagged ? 'response flagged after delivery'
+                   : '+ AIRS guardrail'}
+                 color={blocked ? t.block : flagged ? t.warn : scanColor}
                  dead={idle} struck={unscanned} impact={blocked} live={inflight} reduced={reduced}
                  enforce={isProtected} />
-            <Arrow t={t} flex={flex.b} color={t.model} dead={idle || blocked} flowing={inflight && !blocked} reduced={reduced} />
+            {/* An output block still reached the model: only an input block
+                stops the call before it. */}
+            <Arrow t={t} flex={flex.b} color={t.model} dead={idle || stopIn} flowing={inflight && !stopIn} reduced={reduced} />
             <Box t={t} title="BEDROCK" sub={modelLabel} color={t.model}
-                 dead={idle || blocked} live={inflight && !blocked} reduced={reduced} />
+                 dead={idle || stopIn} live={inflight && !stopIn} reduced={reduced} />
           </>
         ) : (
           <>
@@ -288,17 +296,17 @@ export function InterceptLine({ t, phase, verdict, isProtected, backend, timing,
                    flowing={false} reduced={reduced} knocking={stopOut} />
             <Box t={t}
                  title={isProtected ? 'AIRS · SCAN' : 'SCAN OFF'}
-                 sub={isProtected ? 'response' : 'bypassed'}
-                 color={stopOut ? t.block : scanColor}
+                 sub={!isProtected ? 'bypassed' : flagged ? 'flagged after delivery' : 'response'}
+                 color={stopOut ? t.block : flagged ? t.warn : scanColor}
                  dead={idle || stopIn} struck={unscanned} impact={stopOut} reduced={reduced}
                  enforce={isProtected} />
           </>
         )}
 
-        <Arrow t={t} flex={flex.d} color={blocked ? t.block : t.pass} dead={idle || blocked} flowing={false} reduced={reduced} />
+        <Arrow t={t} flex={flex.d} color={blocked ? t.block : flagged ? t.warn : t.pass} dead={idle || blocked} flowing={false} reduced={reduced} />
 
-        <Box t={t} title={blocked ? 'WITHHELD' : 'ANSWER'} sub={blocked ? 'never sent' : 'to the user'}
-             color={blocked ? t.block : t.pass} dead={idle || blocked} reduced={reduced} />
+        <Box t={t} title={blocked ? 'WITHHELD' : 'ANSWER'} sub={blocked ? 'never sent' : flagged ? 'delivered · flagged' : 'to the user'}
+             color={blocked ? t.block : flagged ? t.warn : t.pass} dead={idle || blocked} reduced={reduced} />
       </div>
 
       {/* what the enforcement points look for */}

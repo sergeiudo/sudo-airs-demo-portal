@@ -264,20 +264,30 @@ function PendingReport({ t, reportId, dir }) {
 function StageCard({ t, stage }) {
   const s = stage.scan
   const bad = isBad(s)
+  // A verdict that was recorded but could not be enforced (a streamed answer
+  // the output scan flagged after delivery) is amber, and says so.
+  const notEnforced = bad && s.enforced === false
+  const tone = notEnforced ? t.warn : bad ? t.block : undefined
   const via = VIA[s.via] ?? { label: s.via }
   const where = stage.dir
+  const cap = (x) => (x ? x.charAt(0).toUpperCase() + x.slice(1) : '—')
   return (
     <Card
       t={t}
-      tone={bad ? t.block : undefined}
+      tone={tone}
       title={stage.title}
       right={(
         <span className="flex items-center gap-1.5">
           <Chip t={t} title={via.hint}>{via.label}</Chip>
-          <Chip t={t} tone={bad ? t.block : t.pass} solid={bad}>{s.action ?? '—'} · {s.category ?? '—'}</Chip>
+          {notEnforced
+            ? <Chip t={t} tone={t.warn} solid title="The guardrail returned block after the streamed answer had been delivered">{cap(s.action)}, {s.category ?? '—'} (not enforced: {s.notEnforcedReason ?? 'streamed'})</Chip>
+            : <Chip t={t} tone={bad ? t.block : t.pass} solid={bad}>{s.action ?? '—'} · {s.category ?? '—'}</Chip>}
         </span>
       )}
     >
+      {notEnforced && (
+        <Note t={t}>The answer was streamed. This guardrail ran on the assembled text after the last token reached the user and took no action. Its verdict is recorded in AIRS; turn Streaming off and the same response is withheld.</Note>
+      )}
       <KV t={t} k="Detectors"><Detectors t={t} map={where === 'response' ? s.response_detected : s.prompt_detected} />
         {s.tool_detected && Object.keys(s.tool_detected).length > 0 && <div className="mt-1"><Detectors t={t} map={s.tool_detected} /></div>}
       </KV>
@@ -375,7 +385,12 @@ export function SecurityTab({ t, detail }) {
   const turn = detail.mcp?.turns?.length > 1 ? ` · turn ${detail.mcp.turns.length} of ${detail.mcp.turns.length}` : ''
   const stages = [
     a.input && { title: gw ? `Input · AI-GW input guardrail${turn}` : 'Prompt · before the model', scan: a.input, dir: 'prompt' },
-    a.output && { title: gw ? `Response · AI-GW output guardrail${turn}` : 'Response · after the model', scan: a.output, dir: 'response' },
+    a.output && {
+      title: gw
+        ? `Response · AI-GW output guardrail${a.output.notEnforcedReason === 'streamed' ? ' · after the stream' : ''}${turn}`
+        : 'Response · after the model',
+      scan: a.output, dir: 'response',
+    },
   ].filter(Boolean)
 
   const toolScans = []

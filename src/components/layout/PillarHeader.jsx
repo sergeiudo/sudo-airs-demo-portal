@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { ArrowLeft, ExternalLink, HelpCircle } from 'lucide-react'
 import { useAppContext } from '../../context/AppContext'
 import { HeaderWidgets, useHeaderFit } from '../shared/HeaderWidgets'
+import { FitCtx, FIT_LINKS } from '../shared/headerFit'
 import { tokens } from '../../views/api-intercept-2027/tokens'
 import { HelpDrawer } from './HelpDrawer'
 import { Tip } from '../shared/Tip'
@@ -111,21 +112,25 @@ export function PillarHeader({ pillarId, warn = false, actions }) {
 
       {/* ── right: the pillar's controls, then the portal's ── */}
       <div data-fit className="relative flex items-center gap-2 flex-shrink-0">
-        {actions}
+        {/* The pillar's own actions read the same fit level (SessionActions). */}
+        <FitCtx.Provider value={fit}>{actions}</FitCtx.Provider>
         {actions && <span aria-hidden="true" style={{ width: 1, height: 20, background: 'rgba(255,255,255,0.25)', margin: '0 2px' }} />}
         <AnimatePresence>
           {state.scmUrl && (
-            <motion.a key="scm" href={state.scmUrl} target="_blank" rel="noopener noreferrer"
-                      title="Open this scan in Strata Cloud Manager"
+            <Tip key="scm" title="SCM Console" text="Open this scan in Strata Cloud Manager">
+            <motion.a href={state.scmUrl} target="_blank" rel="noopener noreferrer"
                       initial={{ opacity: 0, scale: 0.94 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.94 }}
                       transition={{ duration: 0.2 }}
-                      className={`inline-flex items-center gap-1.5 rounded-full pl-1.5 pr-3 flex-shrink-0 ${focus}`}
-                      style={{ height: 30, fontFamily: FONT.prose, fontSize: 12, fontWeight: 600, color: '#fff', background: 'rgba(255,255,255,0.18)', border: '1px solid rgba(255,255,255,0.34)' }}>
+                              aria-label="Open this scan in Strata Cloud Manager"
+                      className={`inline-flex items-center gap-1.5 rounded-full flex-shrink-0 ${fit >= FIT_LINKS ? 'justify-center' : 'pl-1.5 pr-3'} ${focus}`}
+                      style={{ height: 30, ...(fit >= FIT_LINKS ? { width: 30 } : {}), fontFamily: FONT.prose, fontSize: 12, fontWeight: 600, color: '#fff', background: 'rgba(255,255,255,0.18)', border: '1px solid rgba(255,255,255,0.34)' }}>
               <span className="grid place-items-center rounded-full" style={{ width: 20, height: 20, background: 'rgba(255,255,255,0.22)' }}>
                 <ExternalLink size={11} aria-hidden="true" />
               </span>
-              SCM Console
+              {/* First to give way when the row is tight, before the widgets. */}
+              {fit < FIT_LINKS && 'SCM Console'}
             </motion.a>
+            </Tip>
           )}
         </AnimatePresence>
         <HeaderWidgets t={t} variant="band" fit={fit} />

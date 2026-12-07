@@ -25,8 +25,21 @@ function initialView() {
   }
 }
 
+// The header's Streaming switch. Persisted, because a presenter sets it once
+// for a demo beat and expects it to survive a reload.
+const STREAMING_KEY = 'sudo-airs.streaming'
+function initialStreaming() {
+  try { return localStorage.getItem(STREAMING_KEY) === 'on' } catch { return false }
+}
+
 const initialState = {
   isProtected: false,
+  // Default OFF: the gateway buffers the answer, so the AIRS output scan can
+  // still block it. ON streams tokens, and the output scan can only report.
+  streaming: initialStreaming(),
+  // The chat backend the active view would stream to (set by the runtime
+  // console). The header pill reads it to say whether the switch applies.
+  streamTarget: null,
   activeView: initialView(),
   scmUrl: null,
   isDark: false,
@@ -47,6 +60,12 @@ function appReducer(state, action) {
       return { ...state, scmUrl: action.payload }
     case 'TOGGLE_THEME':
       return { ...state, isDark: !state.isDark }
+    case 'TOGGLE_STREAMING':
+      return { ...state, streaming: !state.streaming }
+    case 'SET_STREAMING':
+      return { ...state, streaming: !!action.payload }
+    case 'SET_STREAM_TARGET':
+      return { ...state, streamTarget: action.payload ?? null }
     case 'SET_SELECTED_TRACE':
       return { ...state, selectedTraceId: action.payload }
     default:
@@ -56,6 +75,10 @@ function appReducer(state, action) {
 
 export function AppProvider({ children }) {
   const [state, dispatch] = useReducer(appReducer, initialState)
+
+  useEffect(() => {
+    try { localStorage.setItem(STREAMING_KEY, state.streaming ? 'on' : 'off') } catch { /* private mode */ }
+  }, [state.streaming])
 
   // Fire-and-forget activity log on every view change (except home)
   useEffect(() => {

@@ -6,7 +6,7 @@ import { FONT, label as LBL } from '../../views/api-intercept-2027/tokens'
 import { shade, bandDots, bandGlass } from '../../views/home-2027/band'
 import { deepBand } from '../../views/runtime-launch/diagramKit'
 import { Tip } from './Tip'
-import { useWidgetFit, pillBox, pillClass } from './headerFit'
+import { useWidgetFit, FIT_ICONS, pillBox, pillClass } from './headerFit'
 import { PRODUCTS, REGIONS as AVAIL, SNAPSHOT } from '../../data/airsRegions'
 
 /**
@@ -453,7 +453,7 @@ function Panel({ t, probe, anchor, onClose, view, setView }) {
  */
 export function RegionsButton({ t, variant = 'band' }) {
   const probe = useProbe()
-  const iconOnly = useWidgetFit() >= 4
+  const iconOnly = useWidgetFit() >= FIT_ICONS
   const [open, setOpen] = useState(false)
   const [view, setView] = useState('latency')
   const anchor = useRef(null)

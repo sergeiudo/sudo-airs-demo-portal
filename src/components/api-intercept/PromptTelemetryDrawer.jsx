@@ -23,6 +23,8 @@ const WIDTH_KEY = 'airs.telemetryDrawer.width'
 
 function verdictMetaOf(trace) {
   if (trace.verdict === 'BLOCKED') return VERDICT_META.blocked
+  // Streamed answer the AIRS output scan flagged after delivery — not enforced.
+  if (trace.verdict === 'FLAGGED') return VERDICT_META.flagged
   if (trace.verdict === 'DIRECT' || !trace.airs_enabled) return VERDICT_META.unscanned
   // A fail-open guardrail whose check errored reports ALLOWED without having
   // scanned anything — that is not a pass, and the header must not say it is.
@@ -121,7 +123,7 @@ export function PromptTelemetryDrawer({ traceId, onClose, variant = 'classic' })
   const tabs = detail ? [
     { id: 'overview', label: 'Overview' },
     { id: 'timeline', label: 'Timeline', count: spans.filter((s) => !s.parent).length },
-    { id: 'security', label: 'Security', alert: trace.verdict === 'BLOCKED' },
+    { id: 'security', label: 'Security', alert: trace.verdict === 'BLOCKED' || trace.verdict === 'FLAGGED' },
     { id: 'model', label: detail.gateway ? 'Model & gateway' : detail.mcp ? 'Model & MCP' : 'Model' },
     { id: 'network', label: 'Network', count: allHttp(spans).length },
     { id: 'raw', label: 'Raw' },

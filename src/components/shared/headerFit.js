@@ -12,7 +12,19 @@ import { bandGlass } from '../../views/home-2027/band'
 export const FitCtx = createContext(0)
 /** The header's fit level, for a widget deciding what to show (0 = everything). */
 export const useWidgetFit = () => useContext(FitCtx)
-export const FIT_MAX = 4
+/**
+ * The steps, in order — each is taken only if the row still overflows:
+ *   1 the TopBar's sub-label · 2 the brand lockup · 3 the state words
+ *   4 the header's links go icon-only (SCM Console)
+ *   5 the pillar's own actions go icon-only (New session)
+ *   6 the widgets go icon-only — last, so they keep their words as long as
+ *     anything else can give way (the SCM link appearing on the first scan
+ *     used to collapse every widget at once).
+ */
+export const FIT_LINKS = 4
+export const FIT_ACTIONS = 5
+export const FIT_ICONS = 6
+export const FIT_MAX = 6
 
 const focusBar = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500'
 const focusBand = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white'

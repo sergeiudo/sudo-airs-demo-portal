@@ -8,7 +8,7 @@ import { FONT, label as LBL } from '../../views/api-intercept-2027/tokens'
 import { shade, bandDots, bandGlass } from '../../views/home-2027/band'
 import { deepBand } from '../../views/runtime-launch/diagramKit'
 import { Tip } from './Tip'
-import { useWidgetFit, pillBox, pillClass } from './headerFit'
+import { useWidgetFit, FIT_ICONS, pillBox, pillClass } from './headerFit'
 
 /**
  * ServerStatus — this portal's server, in one place: which services are
@@ -416,7 +416,7 @@ function Popover({ t, st, anchor, onClose }) {
 export function ServerStatusButton({ t, variant = 'bar' }) {
   const st = useServerStatus()
   const fit = useWidgetFit()
-  const iconOnly = fit >= 4
+  const iconOnly = fit >= FIT_ICONS
   const [open, setOpen] = useState(false)
   const anchor = useRef(null)
   const tone = toneOf(t, st)

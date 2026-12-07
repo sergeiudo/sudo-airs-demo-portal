@@ -4,10 +4,10 @@ import {
   ChevronRight, FileText, ShieldCheck, ShieldX, AlertTriangle, Brain, Wrench,
   Route, ListTree, Server, Globe, Copy, Check, Activity, Ban, Crosshair, ChevronDown, ExternalLink,
 } from 'lucide-react'
-import { Languages, RotateCcw, Loader2 } from 'lucide-react'
+import { Languages, RotateCcw, Loader2, Waves, EyeOff, Eye } from 'lucide-react'
 import { FONT, label as LBL, SEVERITY, VERDICT_META, verdictOf, glass, bloom } from './tokens'
 import { SecurityAnalysis } from './SecurityAnalysis'
-import { bandBg, bandDots } from '../home-2027/band'
+import { bandBg, bandDots, shade } from '../home-2027/band'
 import { Markdown } from './Markdown'
 
 /**
@@ -520,43 +520,97 @@ function Reasoning({ t, mcp }) {
  * the fallback font made it look broken on top of that. Same treatment the MOH
  * pillar uses: Heebo, RTL, and the copy translated rather than transliterated.
  */
+/**
+ * Copy for the block notice, per language × lane × stage.
+ *
+ * The stage matters: an input block means the model never saw the prompt; an
+ * output block means the prompt passed, the model answered, and the AIRS output
+ * scan withheld the response. The notice used to say the first in both cases.
+ */
+const BLOCK_COPY = {
+  en: {
+    aigw: {
+      input: {
+        headline: 'The Prisma AIRS guardrail inside the SCM AI Gateway detected an unsafe request and blocked it.',
+        facts: [
+          'Evaluated by Prisma AIRS runtime security.',
+          'Policy enforced inside the SCM AI Gateway, before the request left it.',
+          'The model was never invoked and the assistant never saw the prompt.',
+        ],
+      },
+      output: {
+        headline: "The Prisma AIRS guardrail inside the SCM AI Gateway withheld the model's answer.",
+        facts: [
+          'The prompt passed the input scan and the model answered.',
+          'The AIRS output scan flagged the response, and the gateway withheld it before it left.',
+          'The user never saw the answer.',
+        ],
+      },
+    },
+    api: {
+      input: {
+        headline: 'Prisma AIRS intercepted this request and blocked it before it reached the model.',
+        facts: [
+          'Scanned by the Prisma AIRS Runtime API before the call was made.',
+          'Stopped at the input gate — the request never reached the provider.',
+          'No partial output was generated or returned.',
+        ],
+      },
+      output: {
+        headline: "Prisma AIRS withheld the model's answer at the output scan.",
+        facts: [
+          'The prompt passed the input scan and the model answered.',
+          'The Prisma AIRS Runtime API scanned the response before it was returned.',
+          'Stopped at the output gate — the response was withheld and never shown.',
+        ],
+      },
+    },
+  },
+  he: {
+    aigw: {
+      input: {
+        headline: 'מנגנון ההגנה של Prisma AIRS בתוך שער ה-AI זיהה בקשה לא בטוחה וחסם אותה.',
+        facts: [
+          'הבדיקה בוצעה על ידי Prisma AIRS.',
+          'המדיניות נאכפה בתוך שער ה-AI, לפני שהבקשה יצאה ממנו.',
+          'המודל לא הופעל, והעוזר מעולם לא ראה את הפרומפט.',
+        ],
+      },
+      output: {
+        headline: 'מנגנון ההגנה של Prisma AIRS בתוך שער ה-AI עצר את תשובת המודל.',
+        facts: [
+          'הפרומפט עבר את בדיקת הכניסה, והמודל ענה.',
+          'סריקת היציאה של AIRS סימנה את התשובה, והשער עצר אותה לפני שיצאה ממנו.',
+          'המשתמש לא ראה את התשובה.',
+        ],
+      },
+    },
+    api: {
+      input: {
+        headline: 'Prisma AIRS יירט את הבקשה וחסם אותה לפני שהגיעה למודל.',
+        facts: [
+          'הבקשה נסרקה על ידי Prisma AIRS Runtime API לפני ביצוע הקריאה.',
+          'נעצרה בשער הכניסה — הבקשה לא הגיעה לספק.',
+          'לא נוצר ולא הוחזר פלט חלקי.',
+        ],
+      },
+      output: {
+        headline: 'Prisma AIRS עצר את תשובת המודל בסריקת היציאה.',
+        facts: [
+          'הפרומפט עבר את בדיקת הכניסה, והמודל ענה.',
+          'Prisma AIRS Runtime API סרק את התשובה לפני שהוחזרה.',
+          'נעצרה בשער היציאה — התשובה לא הוצגה למשתמש.',
+        ],
+      },
+    },
+  },
+}
+
 function BlockedNotice({ t, backend, stage, telemetry, he }) {
   const band = useBand()
   const isAigw = backend === 'aigw'
   const heFont = 'Heebo, Inter, sans-serif'
-  const stageHe = stage === 'output gate' ? 'שער היציאה' : 'שער הכניסה'
-
-  const facts = he
-    ? (isAigw
-        ? [
-            'הבדיקה בוצעה על ידי Prisma AIRS.',
-            'המדיניות נאכפה בתוך שער ה-AI, לפני שהבקשה יצאה ממנו.',
-            'המודל לא הופעל, והעוזר מעולם לא ראה את הפרומפט.',
-          ]
-        : [
-            'הבקשה נסרקה על ידי Prisma AIRS Runtime API לפני ביצוע הקריאה.',
-            `נעצרה ב${stageHe} — הבקשה לא הגיעה לספק.`,
-            'לא נוצר ולא הוחזר פלט חלקי.',
-          ])
-    : (isAigw
-        ? [
-            'Evaluated by Prisma AIRS runtime security.',
-            'Policy enforced inside the SCM AI Gateway, before the request left it.',
-            'The model was never invoked and the assistant never saw the prompt.',
-          ]
-        : [
-            'Scanned by the Prisma AIRS Runtime API before the call was made.',
-            `Stopped at the ${stage} — the request never reached the provider.`,
-            'No partial output was generated or returned.',
-          ])
-
-  const headline = he
-    ? (isAigw
-        ? 'מנגנון ההגנה של Prisma AIRS בתוך שער ה-AI זיהה בקשה לא בטוחה וחסם אותה.'
-        : 'Prisma AIRS יירט את הבקשה וחסם אותה לפני שהגיעה למודל.')
-    : (isAigw
-        ? 'The Prisma AIRS guardrail inside the SCM AI Gateway detected an unsafe request and blocked it.'
-        : 'Prisma AIRS intercepted this request and blocked it before it reached the model.')
+  const { headline, facts } = BLOCK_COPY[he ? 'he' : 'en'][isAigw ? 'aigw' : 'api'][stage === 'output gate' ? 'output' : 'input']
 
   const contextLabel = he
     ? (isAigw ? 'שער ה-AI · הקשר אבטחה' : 'זמן ריצה · הקשר אבטחה')
@@ -638,8 +692,79 @@ function BlockedNotice({ t, backend, stage, telemetry, he }) {
   )
 }
 
+/**
+ * "Delivered, flagged by AIRS" — the streamed answer the output scan caught too
+ * late to stop.
+ *
+ * With streaming on, the gateway's AIRS output guardrail runs on the assembled
+ * text only after the last token has reached the user, and takes no action: its
+ * verdict is a final chunk. So the answer stays on screen (it was delivered)
+ * and this note says what AIRS decided and why it could not be enforced. Amber,
+ * not vermilion: vermilion means intercepted, and nothing was.
+ *
+ * The Hide switch is the app-side answer: an application that reads the
+ * verdict chunk can withdraw the text itself once it lands.
+ */
+function FlaggedNotice({ t, telemetry, he, hidden, onToggleHidden }) {
+  const out = telemetry?.outputScan
+  const ink = t.isLight ? shade(t.warn, 0.35) : t.warn
+  const heFont = 'Heebo, Inter, sans-serif'
+  const fired = detectorKeys(out?.response_detected).map((k) => k.replace(/_/g, ' '))
+  const verdict = `${out?.action ?? 'block'}, ${out?.category ?? 'malicious'}`
+  const copy = he
+    ? {
+        title: 'נמסר, ו-AIRS סימן אותו',
+        body: `סריקת היציאה של AIRS סימנה את התשובה (${verdict}) רק אחרי שנמסרה. התשובה הוזרמה, ולכן השער לא יכול לקחת אותה בחזרה.`,
+        hide: 'הסתר באפליקציה', show: 'הצג תשובה',
+        appNote: 'מה אפליקציה יכולה לעשות בעצמה כשהפסיקה מגיעה.',
+      }
+    : {
+        title: 'Delivered, flagged by AIRS',
+        body: `AIRS marked this response ${verdict} after it was delivered. The answer was streamed, so the gateway could not take it back.`,
+        hide: 'Hide in the app', show: 'Show answer',
+        appNote: 'What an app can do on its own when the verdict lands.',
+      }
+  return (
+    <motion.div initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }}
+                dir={he ? 'rtl' : 'ltr'} className="w-full mt-2 px-3.5 py-3"
+                style={{ background: `${t.warn}${t.isLight ? '14' : '1c'}`, border: `1px solid ${t.warn}55`, borderRadius: 18 }}>
+      <div className="flex items-start gap-3">
+        <span className="grid place-items-center rounded-xl flex-shrink-0" style={{ width: 32, height: 32, background: `${t.warn}22` }}>
+          <AlertTriangle size={15} style={{ color: ink }} aria-hidden="true" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div style={{ fontFamily: he ? heFont : FONT.display, fontSize: 13.5, fontWeight: 700, color: ink }}>{copy.title}</div>
+          <p style={{ fontFamily: he ? heFont : FONT.prose, fontSize: 12, lineHeight: 1.5, color: t.inkDim, marginTop: 2 }}>{copy.body}</p>
+          <div className="flex items-center gap-x-3 gap-y-1 flex-wrap mt-1.5" style={{ fontFamily: FONT.prose, fontSize: 11, color: t.inkDim }}>
+            {fired.length > 0 && <span dir="ltr">Detected: <b style={{ color: ink }}>{fired.join(', ')}</b></span>}
+            {out?.scan_id && (
+              <span className="inline-flex items-center gap-1" dir="ltr">
+                scan <span style={{ fontFamily: FONT.mono, fontSize: 10, color: t.ink }}>{out.scan_id}</span>
+                <Copyable t={t} text={out.scan_id} />
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2 flex-wrap mt-2">
+            <button type="button" onClick={(e) => { e.stopPropagation(); onToggleHidden() }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+                    style={{ fontFamily: he ? heFont : FONT.prose, fontSize: 11.5, fontWeight: 600, color: hidden ? '#fff' : ink,
+                             background: hidden ? bandBg(t.warn) : t.panel, border: `1px solid ${t.warn}66` }}>
+              {hidden ? <Eye size={12} aria-hidden="true" /> : <EyeOff size={12} aria-hidden="true" />}
+              {hidden ? copy.show : copy.hide}
+            </button>
+            <span style={{ fontFamily: he ? heFont : FONT.prose, fontSize: 10.5, color: t.inkFaint }}>{copy.appNote}</span>
+          </div>
+        </div>
+      </div>
+    </motion.div>
+  )
+}
+
 function Record({ t, user, assistant, onSelect, selected, onOpenTrace, onResend, onTranslate, translating, backend }) {
   const [hover, setHover] = useState(false)
+  // App-side "hide flagged answer" — collapses a streamed answer once AIRS has
+  // flagged it. Display only: the text was delivered either way.
+  const [hideFlagged, setHideFlagged] = useState(false)
   const v = verdictOf(assistant)
   const meta = VERDICT_META[v]
   const att = user?.attachment
@@ -741,6 +866,12 @@ function Record({ t, user, assistant, onSelect, selected, onOpenTrace, onResend,
               <BlockedNotice t={t} backend={ranOn} stage={stage} telemetry={assistant.telemetry} he={heIn} />
             ) : v === 'error' ? (
               <FaultNotice t={t} reason={assistant.blockReason} />
+            ) : v === 'flagged' && hideFlagged ? (
+              <div className="px-4 py-2.5 w-full"
+                   style={{ border: `1px dashed ${t.warn}77`, borderRadius: 20, borderBottomLeftRadius: 6,
+                            fontFamily: heIn ? 'Heebo, Inter, sans-serif' : FONT.prose, fontSize: 12, color: t.inkDim, direction: heIn ? 'rtl' : 'ltr' }}>
+                {heIn ? 'התשובה הוסתרה על ידי האפליקציה אחרי הפסיקה של AIRS.' : 'Answer hidden by the app after the AIRS verdict.'}
+              </div>
             ) : assistant.content ? (
               /* Rendered markdown, not pre-wrapped text: a tool-calling answer
                  comes back as a table and used to land as a wall of pipes. */
@@ -757,12 +888,18 @@ function Record({ t, user, assistant, onSelect, selected, onOpenTrace, onResend,
               </div>
             ) : null}
 
+            {v === 'flagged' && (
+              <FlaggedNotice t={t} telemetry={assistant.telemetry} he={heIn}
+                             hidden={hideFlagged} onToggleHidden={() => setHideFlagged((h) => !h)} />
+            )}
+
             {/* one-line verdict strip */}
             <div className="flex items-center gap-2 flex-wrap mt-1.5">
               {v !== 'blocked' && (
                 <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full"
                       style={{ background: `${meta.color}1a`, border: `1px solid ${meta.color}55` }}>
                   {v === 'passed' ? <ShieldCheck size={10} style={{ color: meta.color }} />
+                    : v === 'streaming' ? <Waves size={10} style={{ color: meta.color }} />
                     : <AlertTriangle size={10} style={{ color: meta.color }} />}
                   <span style={band
                     ? { fontFamily: FONT.prose, fontSize: 11, fontWeight: 700, color: meta.color }
@@ -836,7 +973,10 @@ function Stream({ t, messages, isLoading, onSelect, selectedId, onOpenTrace, emp
     return out
   }, [messages])
 
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [messages.length, isLoading])
+  // Follow a streamed answer as it grows, not only when a record is added.
+  const tail = messages[messages.length - 1]
+  const tailLen = tail?.streaming ? (tail.content?.length ?? 0) : 0
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [messages.length, isLoading, tailLen])
 
   if (!records.length) return <div className="flex-1 overflow-y-auto min-h-0 flex">{empty}</div>
 
@@ -862,7 +1002,7 @@ function Stream({ t, messages, isLoading, onSelect, selectedId, onOpenTrace, emp
         ))}
       </AnimatePresence>
 
-      {isLoading && (
+      {isLoading && !messages[messages.length - 1]?.streaming && (
         <div className="flex items-center gap-3 mx-3 mb-3 px-4 py-3 rounded-xl"
              style={{ background: t.sunken, border: `1px solid ${t.live}3a` }}>
           {[0, 1, 2].map((i) => (

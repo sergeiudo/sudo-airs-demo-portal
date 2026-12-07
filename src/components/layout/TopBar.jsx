@@ -6,6 +6,8 @@ import { useProtectionTheme } from '../../hooks/useProtectionTheme'
 import { PulsingDot } from '../shared/PulsingDot'
 import { HelpDrawer } from './HelpDrawer'
 import { HeaderWidgets, useHeaderFit } from '../shared/HeaderWidgets'
+import { FIT_LINKS } from '../shared/headerFit'
+import { Tip } from '../shared/Tip'
 import { tokens } from '../../views/api-intercept-2027/tokens'
 import airsLogo from '../../../prisma-AIRS_RGB_logo_Lockup_Negative.png'
 
@@ -217,17 +219,17 @@ export function TopBar() {
             from anywhere once a protected scan has run. */}
         <AnimatePresence>
           {state.scmUrl && (
+            <Tip key="scm" title="SCM Console" text="Open this scan in Strata Cloud Manager">
             <motion.a
-              key="scm"
               href={state.scmUrl}
               target="_blank"
               rel="noopener noreferrer"
-              title="Open this scan in Strata Cloud Manager"
               initial={{ opacity: 0, y: -6, scale: 0.94 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -6, scale: 0.94 }}
               transition={{ duration: 0.2, ease: [0.4, 0, 0.2, 1] }}
-              className="flex items-center gap-2 h-8 pl-1.5 pr-3.5 rounded-full border transition-colors"
+              aria-label="Open this scan in Strata Cloud Manager"
+              className={`flex items-center gap-2 h-8 rounded-full border transition-colors ${fit >= FIT_LINKS ? 'w-8 justify-center' : 'pl-1.5 pr-3.5'}`}
               style={{ background: scm.bg, borderColor: scm.border, color: scm.color }}
               onMouseEnter={(e) => { e.currentTarget.style.background = scm.hover }}
               onMouseLeave={(e) => { e.currentTarget.style.background = scm.bg }}
@@ -235,12 +237,18 @@ export function TopBar() {
               <span className="grid place-items-center w-5 h-5 rounded-full flex-shrink-0" style={{ background: scm.icon }}>
                 <ExternalLink size={10} />
               </span>
-              <span className="hidden lg:flex flex-col items-start leading-none">
-                <span className="text-[10px] font-bold tracking-wide">SCM Console</span>
-                <span className="text-[8px] font-medium opacity-65 mt-[3px]">Strata Cloud Manager</span>
-              </span>
-              <span className="lg:hidden text-[10px] font-bold tracking-wide">SCM</span>
+              {/* First to give way when the bar is tight, before the widgets. */}
+              {fit < FIT_LINKS && (
+                <>
+                  <span className="hidden lg:flex flex-col items-start leading-none">
+                    <span className="text-[10px] font-bold tracking-wide">SCM Console</span>
+                    <span className="text-[8px] font-medium opacity-65 mt-[3px]">Strata Cloud Manager</span>
+                  </span>
+                  <span className="lg:hidden text-[10px] font-bold tracking-wide">SCM</span>
+                </>
+              )}
             </motion.a>
+            </Tip>
           )}
         </AnimatePresence>
 

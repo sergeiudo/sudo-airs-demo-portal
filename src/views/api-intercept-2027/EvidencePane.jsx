@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { ShieldCheck, ShieldX, AlertTriangle, ExternalLink, ChevronRight, Copy, Check, Radar, FileText,
          Bot, FileLock2, Syringe, Biohazard, Link2, Code2, Cpu, Wrench, Server, Globe,
-         Route, CornerDownRight, ChevronDown, ListChecks, Network, Fingerprint, Braces, Activity, ArrowUpRight } from 'lucide-react'
+         Route, CornerDownRight, ChevronDown, ListChecks, Network, Fingerprint, Braces, Activity, ArrowUpRight, Waves, Database, MessagesSquare, Anchor } from 'lucide-react'
 import { FONT, label as LBL, VERDICT_META, verdictOf, glass, bloom } from './tokens'
 import { bandBg, bandDots, shade } from '../home-2027/band'
 import { useModelLabel } from './useModelLabel'
@@ -402,11 +402,14 @@ function readReport(scan, dataType) {
 
 const SVC = { agent_security: 'agent', dlp: 'dlp', pi: 'injection', tc: 'toxic', uf: 'url', malicious_code: 'code' }
 
-// AIRS names the same six detectors in `prompt_detected` as the report does in
-// `detection_results`, under different keys.
+// AIRS names the same detectors in `prompt_detected` / `response_detected` as
+// the report does in `detection_results`, under different keys. The last three
+// are response-side only; without them a fired `db_security` (AI-generated SQL)
+// was dropped and the card said "none matched".
 const DETECTED_TO_SVC = {
   agent: 'agent_security', dlp: 'dlp', injection: 'pi',
   toxic_content: 'tc', url_cats: 'uf', malicious_code: 'malicious_code',
+  db_security: 'dbs', topic_violation: 'topic_guardrails', ungrounded: 'contextual_grounding',
 }
 
 /**
@@ -591,6 +594,9 @@ const SERVICE_META = {
   tc:             { name: 'Toxic',     full: 'Toxic content',    icon: Biohazard, detail: 'toxic_content' },
   uf:             { name: 'URL',       full: 'URL filtering',    icon: Link2,     detail: 'url_cats' },
   malicious_code: { name: 'Code',      full: 'Malicious code',   icon: Code2,     detail: 'malicious_code' },
+  dbs:            { name: 'Database',  full: 'Database security', icon: Database, detail: 'db_security' },
+  topic_guardrails: { name: 'Topic',   full: 'Topic guardrails', icon: MessagesSquare, detail: 'topic_violation' },
+  contextual_grounding: { name: 'Grounding', full: 'Contextual grounding', icon: Anchor, detail: 'ungrounded' },
 }
 
 /** One tile in the service grid — scannable by colour before it is read. */
@@ -604,10 +610,12 @@ const SERVICE_META = {
  * reuses these components across records and `fired` alone would stay true
  * and never re-trigger.
  */
-function ServiceTile({ t, svc, fired, pulseKey }) {
+function ServiceTile({ t, svc, fired, pulseKey, firedTone }) {
   const m = SERVICE_META[svc] ?? { name: svc, icon: Radar, blurb: '' }
   const Icon = m.icon
-  const c = fired ? t.block : t.pass
+  // Vermilion means intercepted; a detector whose verdict was not enforced
+  // (a streamed answer flagged after delivery) fires in amber.
+  const c = fired ? (firedTone ?? t.block) : t.pass
   const [alert, setAlert] = useState(false)
 
   useEffect(() => {
@@ -746,20 +754,24 @@ function DetailCard({ t, result }) {
  * was off or the call failed); the label says where it was decided and the
  * line under the title says why. White text sits on the band's darkened end.
  */
-const BAND_TITLE = { passed: 'Passed', blocked: 'Intercepted', unscanned: 'Unscanned', error: 'Fault' }
+const BAND_TITLE = { passed: 'Passed', blocked: 'Intercepted', flagged: 'Delivered, flagged', streaming: 'Streaming', unscanned: 'Unscanned', error: 'Fault' }
 
 function BandVerdict({ t, v, message, inScan, outScan, upload, fired }) {
-  const color = v === 'blocked' ? t.block : v === 'passed' ? t.pass : t.warn
-  const Icon = v === 'blocked' ? ShieldX : v === 'passed' ? ShieldCheck : AlertTriangle
+  const color = v === 'blocked' ? t.block : v === 'passed' ? t.pass : v === 'streaming' ? t.live : t.warn
+  const Icon = v === 'blocked' ? ShieldX : v === 'passed' ? ShieldCheck : v === 'streaming' ? Waves : AlertTriangle
   const gateway = message?.telemetry?.summary?.enforcement === 'ai-gateway-guardrail'
   const where = v === 'blocked'
     ? (upload ? 'on upload' : outScan?.action === 'block' ? 'at the output scan' : gateway ? 'inside the AI Gateway' : 'at the input scan')
     : v === 'passed' ? (upload ? 'cleared on upload' : 'cleared every scan')
+    : v === 'flagged' ? 'after delivery · not enforced'
+    : v === 'streaming' ? 'tokens arriving'
     : v === 'unscanned' ? 'AIRS was off'
     : 'the call did not complete'
   const why = v === 'blocked'
-    ? (fired.length ? fired.join(' · ') : String(inScan?.category ?? outScan?.category ?? 'blocked by policy'))
+    ? (fired.length ? fired.join(' · ') : String((outScan?.action === 'block' ? outScan?.category : inScan?.category) ?? outScan?.category ?? 'blocked by policy'))
     : v === 'passed' ? `${inScan?.category ?? 'benign'} · ${inScan?.action ?? 'allow'}`
+    : v === 'flagged' ? `Response scan: ${outScan?.action ?? 'block'}, ${outScan?.category ?? 'malicious'}${fired.length ? ` · ${fired.join(' · ')}` : ''}`
+    : v === 'streaming' ? 'The output verdict lands after the last token'
     : v === 'unscanned' ? 'Nothing was inspected'
     : 'See the fault in the transcript'
   return (
@@ -893,7 +905,13 @@ export function EvidencePane({ t, message, scmUrl, empty, variant = 'classic', o
                   ? 'AIRS was off. The file was not inspected before it became chat context.'
                   : 'Cleared on upload. The extracted text can be attached to a prompt.')
               : v === 'blocked'
-              ? `Blocked by Prisma AIRS at the ${outScan?.action === 'block' ? 'output' : 'input'} scan. Nothing reached the user.`
+              ? (outScan?.action === 'block'
+                  ? 'Blocked by Prisma AIRS at the output scan. The prompt passed and the model answered; the response was withheld, so nothing reached the user.'
+                  : 'Blocked by Prisma AIRS at the input scan. The model was never called and nothing reached the user.')
+              : v === 'flagged'
+              ? 'Streamed. The prompt passed the input scan and the answer reached the user token by token; only then did the AIRS output scan say block. The gateway cannot take back streamed text. With Streaming off, the same answer is withheld.'
+              : v === 'streaming'
+              ? 'The answer is streaming. The AIRS output verdict arrives after the last token.'
               : v === 'unscanned'
               ? 'AIRS was off. Nothing was inspected — the clean look means nothing.'
               : v === 'error'
@@ -938,23 +956,40 @@ export function EvidencePane({ t, message, scmUrl, empty, variant = 'classic', o
       )}
 
       <Block t={t} title="Detection" count={`${firedCount} of ${allResults.length || 6}`}
-             accent={firedCount ? t.block : t.pass} icon={ListChecks}
-             sub={firedCount ? firedNames.join(' · ') : `${inScan?.category ?? 'no verdict'} · ${inScan?.action ?? '—'}`}>
+             accent={firedCount ? (v === 'flagged' ? t.warn : t.block) : t.pass} icon={ListChecks}
+             sub={firedCount ? firedNames.join(' · ') : `prompt scan · ${inScan?.category ?? 'no verdict'} · ${inScan?.action ?? '—'}`}>
 
-        {/* category — the headline decision */}
-        <div className="flex items-center gap-2.5 px-3 py-2.5 mb-2.5"
-             style={{
-               background: inScan?.action === 'block' ? `${t.block}12` : `${t.pass}12`,
-               borderRadius: 16,
-             }}>
-          <span className="rounded-full flex-shrink-0"
-                style={{ width: 8, height: 8, background: inScan?.action === 'block' ? t.block : t.pass }} />
-          <span style={{ fontFamily: FONT.display, fontSize: 14, fontWeight: 700, color: inScan?.action === 'block' ? t.block : t.pass }}>
-            {inScan?.category ?? '—'}
-          </span>
-          <span className="ml-auto" style={{ fontFamily: FONT.prose, fontSize: 11, color: t.inkDim }}>
-            {inScan?.action ?? '—'}
-          </span>
+        {/* the headline decision, one row per scan and labelled — a lone
+            "benign · allow" next to a fired response detector read as a
+            contradiction when it was only the prompt scan's verdict */}
+        <div className="mb-2.5 space-y-1.5">
+          {(inScan || outScan ? [['Prompt scan', inScan], ['Response scan', outScan]] : [['Verdict', null]])
+            .filter(([name, s]) => s || name === 'Verdict')
+            .map(([name, s]) => {
+              const bad = s?.action === 'block'
+              const notEnforced = bad && s?.enforced === false
+              const tone = bad ? (notEnforced ? t.warn : t.block) : t.pass
+              const ink = tone === t.warn && t.isLight ? shade(t.warn, 0.35) : tone
+              return (
+                <div key={name} className="px-3 py-2.5" style={{ background: `${tone}12`, borderRadius: 16 }}>
+                  <div className="flex items-center gap-2.5">
+                    <span className="rounded-full flex-shrink-0" style={{ width: 8, height: 8, background: tone }} />
+                    <span className="flex-shrink-0" style={{ fontFamily: FONT.prose, fontSize: 11, fontWeight: 600, color: t.inkDim, minWidth: 84 }}>{name}</span>
+                    <span style={{ fontFamily: FONT.display, fontSize: 14, fontWeight: 700, color: ink }}>
+                      {s?.category ?? '—'}
+                    </span>
+                    <span className="ml-auto" style={{ fontFamily: FONT.prose, fontSize: 11, color: t.inkDim }}>
+                      {s?.action ?? '—'}
+                    </span>
+                  </div>
+                  {notEnforced && (
+                    <div style={{ fontFamily: FONT.prose, fontSize: 11, fontWeight: 600, color: ink, marginTop: 3, paddingLeft: 18 }}>
+                      Not enforced: the answer was streamed before this verdict
+                    </div>
+                  )}
+                </div>
+              )
+            })}
         </div>
 
         {/* every service, as a scannable grid — only worth the space when
@@ -966,6 +1001,7 @@ export function EvidencePane({ t, message, scmUrl, empty, variant = 'classic', o
               {allResults.map((r, i) => (
                 <ServiceTile key={i} t={t} svc={r.detection_service}
                              fired={r.action === 'block' || r.verdict === 'malicious'}
+                             firedTone={v === 'flagged' && r.data_type === 'response' ? t.warn : undefined}
                              pulseKey={inScan?.scan_id ?? message?.id} />
               ))}
             </div>

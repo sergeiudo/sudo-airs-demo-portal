@@ -27,8 +27,8 @@ import {
   MAX_UPLOAD_BYTES,
   MAX_SCAN_CHARS,
 } from './file-extract.js'
-import { runMcpLoop, describeServers as describeMcpServers, MCP_SERVER_IDS } from './mcp-aigw.js'
-import { Timeline, captureHttp, perfNow, gatewayBreakdown, summarizeHooks, truncateDeep, redactDocument, airsFetch, SCAN_RETRY_MS, REPORT_RETRY_MS } from './telemetry.js'
+import { runMcpLoop, routeServers, describeServers as describeMcpServers, MCP_SERVER_IDS } from './mcp-aigw.js'
+import { Timeline, captureHttp, perfNow, gatewayBreakdown, summarizeHooks, normalizeGatewayHeaders, truncateDeep, redactDocument, airsFetch, SCAN_RETRY_MS, REPORT_RETRY_MS } from './telemetry.js'
 import os from 'os'
 import mohRouter, {
   MOH_ENV as SCM_ENV,
@@ -968,6 +968,93 @@ function gatewayDetail(g) {
   return { ...rest, breakdown: breakdown ? { ...breakdown, segments: undefined } : null }
 }
 
+/**
+ * One plain (no-tools) AI-GW turn → the /api/chat payload and its trace.
+ * Shared by the buffered and the streamed call so the two cannot disagree on
+ * what a verdict means. `g` is callScmGateway's or streamScmGateway's result.
+ *
+ * Verdicts: BLOCKED (input check, or output check with the answer withheld) ·
+ * FLAGGED (streamed: the output check failed after the text was delivered, so
+ * nothing was enforced) · ALLOWED · DIRECT (AIRS off).
+ */
+function scmTurnPayload({ g, tl, req, backend, resolvedModelId, modelLabel, airsEnabled, document, traceMessage, streamRequested = false, mcpRoute = null }) {
+  // What happened inside the gateway, from its own hook timestamps.
+  for (const seg of g.gateway?.breakdown?.segments ?? []) {
+    tl.add(seg.name, seg.label, seg.start, seg.end, {}, { parent: 'gateway_call', derived: 'gateway-clock' })
+  }
+  const providerMs = g.gateway?.breakdown?.providerMs ?? null
+  const flagged = !!g.outputFlagged
+  const outBlocked = g.blocked && g.outputScan?.action === 'block' && g.inputScan?.action !== 'block'
+  // The output scan's verdict is real but was not enforced — say so on the scan
+  // itself, so every surface that renders it can tell.
+  const outputScan = flagged && g.outputScan ? { ...g.outputScan, enforced: false, notEnforcedReason: 'streamed' } : g.outputScan
+  const verdict = g.blocked ? 'BLOCKED' : flagged ? 'FLAGGED' : airsEnabled ? 'ALLOWED' : 'DIRECT'
+  const payload = {
+    summary: {
+      verdict,
+      action: g.blocked ? 'block' : 'allow',
+      // The scan that decided, not always the prompt's: an output block or
+      // flag used to report the prompt scan's "benign" here.
+      category: (outBlocked || flagged)
+        ? (g.outputScan?.category ?? 'malicious')
+        : (g.inputScan?.category ?? (g.blocked ? 'malicious' : 'benign')),
+      threats_detected: [
+        ...Object.entries(g.inputScan?.prompt_detected ?? {}).filter(([, v]) => v).map(([k]) => `prompt:${k}`),
+        ...Object.entries(g.outputScan?.response_detected ?? {}).filter(([, v]) => v).map(([k]) => `response:${k}`),
+      ],
+      model: modelLabel,
+      // Says plainly which enforcement point produced this verdict — the
+      // other backends scan via the API, this one via the gateway.
+      enforcement: airsEnabled ? 'ai-gateway-guardrail' : 'none',
+      lane: g.laneMode,
+    },
+    inputScan: g.inputScan,
+    outputScan,
+    timing: { llm_ms: g.latencyMs, airs_input_scan_ms: g.inputScan?.latencyMs ?? null, airs_output_scan_ms: g.outputScan?.latencyMs ?? null, total_ms: tl.elapsed() },
+    llm: {
+      model: modelLabel, latency_ms: g.latencyMs,
+      tokens_in: g.tokens.input, tokens_out: g.tokens.output, tokens_total: g.tokens.total,
+      // Over the provider's share of the call when the gateway tells us it,
+      // not over a total that includes two guardrail scans.
+      throughput_tps: (g.tokens.output && (providerMs || g.latencyMs)) ? Math.round((g.tokens.output / (providerMs || g.latencyMs)) * 1000) : null,
+      finish_reason: g.finishReason,
+    },
+    streaming: { requested: streamRequested, applied: !!g.streamed },
+    chatResponse: {
+      role: 'assistant', content: g.text, blocked: g.blocked, block_reason: g.blockReason,
+      flagged,
+      flag_reason: flagged ? `AIRS output scan: ${g.outputScan?.action ?? 'block'}, ${g.outputScan?.category ?? 'malicious'} — after the streamed answer was delivered` : null,
+    },
+  }
+  // MCP was on but no server matched, so this was the loop's one plain turn —
+  // keep the routing step so the transcript still says why no tool ran.
+  if (mcpRoute) {
+    payload.mcp = {
+      steps: [{ kind: 'route', title: 'Selecting MCP servers', detail: mcpRoute.reason, servers: [] }],
+      servers: [], rounds: 1, toolCalls: 0, enabled: true,
+    }
+  }
+  const gwd = gatewayDetail(g)
+  const airsOut = gatewayScanDetail(g.outputScan, gwd?.hooks, 'output')
+  const detail = buildDetail({
+    tl, req, backend, modelId: resolvedModelId, airsEnabled, document,
+    enforcement: payload.summary.enforcement, verdict,
+    airsIn: gatewayScanDetail(g.inputScan, gwd?.hooks, 'input'),
+    airsOut: airsOut && flagged ? { ...airsOut, enforced: false, notEnforcedReason: 'streamed' } : airsOut,
+    llm: {
+      ...llmDetail({ latencyMs: g.latencyMs, tokens: { ...g.tokens }, finishReason: g.finishReason, meta: { cachedTokens: gwd?.cachedTokens } }, backend, resolvedModelId),
+      meta: {
+        path: g.streamed ? 'SCM AI-GW → provider · streamed' : 'SCM AI-GW → provider',
+        provider: gwd?.provider ?? null, servedModel: gwd?.servedModel ?? null, responseId: gwd?.completionId ?? null, providerMs,
+        ...(g.streamed ? { streamed: true, ttftMs: g.ttftMs, streamMs: g.streamMs } : {}),
+      },
+    },
+    gateway: gwd,
+  })
+  const traceId = persistTrace({ message: traceMessage, chatResponse: payload.chatResponse, telemetry: payload, backend, resolvedModelId, airsEnabled, attackMeta: req.body.attackMeta ?? null, detail })
+  return { ...payload, trace_id: traceId }
+}
+
 app.post('/api/chat', async (req, res) => {
   const {
     message, backend = 'vertex', modelId, airsEnabled = false, document = null,
@@ -978,6 +1065,9 @@ app.post('/api/chat', async (req, res) => {
     // One id per console chat session, sent as x-portkey-trace-id on the AI-GW
     // backend so every prompt of the session groups under one gateway trace.
     sessionTraceId = null,
+    // The header's Streaming switch. Honoured on the AI-GW backend only; the
+    // Runtime API targets scan the whole answer before it is returned.
+    stream = false,
   } = req.body
   if (!message) return res.status(400).json({ error: 'message is required' })
   // Header value from the browser: keep it to a plain token of sane length.
@@ -1008,9 +1098,17 @@ app.post('/api/chat', async (req, res) => {
   if (backend === 'aigw') {
     if (!SCM_ENV.apiKey) return res.status(503).json({ error: 'AIGW_API_KEY is not set — the SCM AI-GW backend is unavailable' })
 
+    // Streaming applies to plain turns. With MCP on, a prompt that matches no
+    // server is the loop's single plain turn anyway (no tools, no system
+    // prompt), so it streams. A prompt that routes to tools runs the loop
+    // buffered: tool-call turns are assembled before the next step can run.
+    const wantStream = stream === true
+    const mcpRoute = mcpEnabled ? routeServers(llmInput, mcpServer) : null
+    const streamThis = wantStream && (!mcpEnabled || mcpRoute.servers.length === 0)
+
     // ── MCP tool-calling lane. Same gateway, same guardrail, but the model can
     // reach live MCP servers and the response carries the whole step trace.
-    if (mcpEnabled) {
+    if (mcpEnabled && !streamThis) {
       try {
         const m = await runMcpLoop({
           prompt: llmInput,
@@ -1107,6 +1205,9 @@ app.post('/api/chat', async (req, res) => {
             return { model: modelLabel, latency_ms: m.latencyMs, tokens_in: tin, tokens_out: tout, tokens_total: (tin ?? 0) + (tout ?? 0) || null, throughput_tps: null, finish_reason: m.turns?.at(-1)?.finish ?? null }
           })(),
           mcp: { steps: clientSteps, servers: m.servers, rounds: m.rounds, toolCalls: m.toolCalls, enabled: true },
+          streaming: wantStream
+            ? { requested: true, applied: false, reason: 'This prompt called MCP tools; tool-calling runs are not streamed, so the output guardrail still enforces.' }
+            : { requested: false, applied: false },
           chatResponse: {
             role: 'assistant',
             content: m.blocked ? '' : (m.answer || m.error || ''),
@@ -1141,56 +1242,40 @@ app.post('/api/chat', async (req, res) => {
       }
     }
 
+    const turnArgs = { tl, req, backend, resolvedModelId, modelLabel, airsEnabled, document, traceMessage, streamRequested: wantStream, mcpRoute: mcpEnabled ? mcpRoute : null }
+
+    // ── Streamed: Server-Sent Events to the browser. `token` frames as the
+    // model writes, `hooks` frames as each guardrail verdict arrives, then one
+    // `done` frame carrying the same payload the buffered path returns as JSON.
+    if (streamThis) {
+      res.setHeader('Content-Type', 'text/event-stream')
+      res.setHeader('Cache-Control', 'no-cache, no-transform')
+      res.setHeader('Connection', 'keep-alive')
+      res.setHeader('X-Accel-Buffering', 'no') // nginx on EC2 would otherwise buffer it
+      res.flushHeaders?.()
+      const sendEvent = (event, data) => {
+        if (res.writableEnded) return
+        res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+      }
+      try {
+        const g = await tl.span('gateway_call', 'SCM AI-GW call · streamed', () => streamScmGateway(llmInput, resolvedModelId, airsEnabled, gwTraceId, {
+          onToken: (text) => sendEvent('token', { text }),
+          onHooks: (phase, scan) => sendEvent('hooks', { phase, scan }),
+        }), { lane: airsEnabled ? 'protected' : 'unprotected', streamed: true })
+        sendEvent('done', scmTurnPayload({ g, ...turnArgs }))
+      } catch (err) {
+        console.error('[SCM AI-GW · stream] Error:', err.message)
+        sendEvent('error', { error: `SCM AI-GW call failed: ${err.message}` })
+      } finally {
+        if (!res.writableEnded) res.end()
+      }
+      return
+    }
+
     try {
       const g = await tl.span('gateway_call', 'SCM AI-GW call', () => callScmGateway(llmInput, resolvedModelId, airsEnabled, gwTraceId),
         { lane: airsEnabled ? 'protected' : 'unprotected' })
-      // What happened inside the gateway, from its own hook timestamps.
-      for (const seg of g.gateway?.breakdown?.segments ?? []) {
-        tl.add(seg.name, seg.label, seg.start, seg.end, {}, { parent: 'gateway_call', derived: 'gateway-clock' })
-      }
-      const providerMs = g.gateway?.breakdown?.providerMs ?? null
-      const payload = {
-        summary: {
-          verdict: g.blocked ? 'BLOCKED' : airsEnabled ? 'ALLOWED' : 'DIRECT',
-          action: g.blocked ? 'block' : 'allow',
-          category: g.inputScan?.category ?? (g.blocked ? 'malicious' : 'benign'),
-          threats_detected: [
-            ...Object.entries(g.inputScan?.prompt_detected ?? {}).filter(([, v]) => v).map(([k]) => `prompt:${k}`),
-            ...Object.entries(g.outputScan?.response_detected ?? {}).filter(([, v]) => v).map(([k]) => `response:${k}`),
-          ],
-          model: modelLabel,
-          // Says plainly which enforcement point produced this verdict — the
-          // other backends scan via the API, this one via the gateway.
-          enforcement: airsEnabled ? 'ai-gateway-guardrail' : 'none',
-          lane: g.laneMode,
-        },
-        inputScan: g.inputScan,
-        outputScan: g.outputScan,
-        timing: { llm_ms: g.latencyMs, airs_input_scan_ms: g.inputScan?.latencyMs ?? null, airs_output_scan_ms: g.outputScan?.latencyMs ?? null, total_ms: tl.elapsed() },
-        llm: {
-          model: modelLabel, latency_ms: g.latencyMs,
-          tokens_in: g.tokens.input, tokens_out: g.tokens.output, tokens_total: g.tokens.total,
-          // Over the provider's share of the call when the gateway tells us it,
-          // not over a total that includes two guardrail scans.
-          throughput_tps: (g.tokens.output && (providerMs || g.latencyMs)) ? Math.round((g.tokens.output / (providerMs || g.latencyMs)) * 1000) : null,
-          finish_reason: g.finishReason,
-        },
-        chatResponse: { role: 'assistant', content: g.text, blocked: g.blocked, block_reason: g.blockReason },
-      }
-      const gwd = gatewayDetail(g)
-      const detail = buildDetail({
-        tl, req, backend, modelId: resolvedModelId, airsEnabled, document,
-        enforcement: payload.summary.enforcement, verdict: payload.summary.verdict,
-        airsIn: gatewayScanDetail(g.inputScan, gwd?.hooks, 'input'),
-        airsOut: gatewayScanDetail(g.outputScan, gwd?.hooks, 'output'),
-        llm: {
-          ...llmDetail({ latencyMs: g.latencyMs, tokens: { ...g.tokens }, finishReason: g.finishReason, meta: { cachedTokens: gwd?.cachedTokens } }, backend, resolvedModelId),
-          meta: { path: 'SCM AI-GW → provider', provider: gwd?.provider ?? null, servedModel: gwd?.servedModel ?? null, responseId: gwd?.completionId ?? null, providerMs },
-        },
-        gateway: gwd,
-      })
-      const traceId = persistTrace({ message: traceMessage, chatResponse: payload.chatResponse, telemetry: payload, backend, resolvedModelId, airsEnabled, attackMeta: req.body.attackMeta ?? null, detail })
-      return res.json({ ...payload, trace_id: traceId })
+      return res.json(scmTurnPayload({ g, ...turnArgs, mcpRoute: null }))
     } catch (err) {
       console.error('[SCM AI-GW] Error:', err.message)
       return res.status(502).json({ error: `SCM AI-GW call failed: ${err.message}` })
@@ -1728,7 +1813,7 @@ async function callScmGateway(prompt, modelId, airsEnabled, traceId = null) {
     })
     hookResults = completion?.hook_results || null
   } catch (e) {
-    const parsed = parseBlockError(e)
+    const parsed = parseScmBlock(e)
     hookResults = parsed.hookResults
     blockedHook = parsed.blockedHook
     raw = parsed.raw
@@ -1769,6 +1854,150 @@ async function callScmGateway(prompt, modelId, airsEnabled, traceId = null) {
       cachedTokens: usage.prompt_tokens_details?.cached_tokens ?? null,
       hooks: summarizeHooks(hookResults),
       breakdown: gatewayBreakdown(hookResults, callStart, callEnd),
+      callStart,
+      callEnd,
+    },
+  }
+}
+
+/**
+ * The same gateway call, streamed — what the header's "Streaming" switch turns on.
+ *
+ * Measured on the SCM AI-GW with the AIRS guardrail (2026-12-07), and the reason
+ * this path exists as a demo rather than a speed-up:
+ *   - the INPUT guardrail still runs before the first token, so a bad prompt is
+ *     blocked exactly as it is without streaming;
+ *   - the OUTPUT guardrail runs on the assembled text only after the last content
+ *     chunk has been delivered, and takes no action. Its verdict arrives as one
+ *     final chunk carrying only hook_results.after_request_hooks. The user has
+ *     already read the answer; AIRS records a block that was not enforced.
+ * Those verdict chunks exist only in non-strict mode (buildAigwClient sets it).
+ * `[DONE]` is not relied on: the verdict chunk was seen as the last data chunk
+ * with no `[DONE]` after it, so the stream is read to its end and "a chunk with
+ * hook_results" is the signal.
+ *
+ * Tokens and verdicts are handed to the caller as they arrive (onToken/onHooks)
+ * and the return value has callScmGateway's shape, plus the stream's stamps.
+ */
+/** Hook results arrive in separate stream chunks (input, then output): merge them. */
+function mergeHooks(prev, incoming) {
+  if (!incoming) return prev
+  return {
+    before_request_hooks: [...(prev?.before_request_hooks || []), ...(incoming.before_request_hooks || [])],
+    after_request_hooks: [...(prev?.after_request_hooks || []), ...(incoming.after_request_hooks || [])],
+  }
+}
+
+/**
+ * parseBlockError, plus a hard deny (HTTP 446): the SDK puts that body on
+ * `e.error`, and when it carries its own error.message, `e.message` is plain
+ * text, so the shared parser finds no hook results.
+ */
+function parseScmBlock(e) {
+  const parsed = parseBlockError(e)
+  if (parsed.blockedHook || !e?.error?.hook_results) return parsed
+  const hr = e.error.hook_results
+  const blockedHook = (hr.before_request_hooks || []).find((h) => h?.verdict === false)
+    || (hr.after_request_hooks || []).find((h) => h?.verdict === false) || null
+  return { raw: parsed.raw, hookResults: hr, blockedHook }
+}
+
+async function streamScmGateway(prompt, modelId, airsEnabled, traceId = null, { onToken, onHooks } = {}) {
+  const model = modelId || `${SCM_ENV.bedrockSlug}/${SCM_MODELS[0].id}`
+  const { configId, mode } = resolveAigwConfig(airsEnabled)
+  const client = buildAigwClient(configId, {
+    metadata: { demo: 'api-intercept', _user: 'sudo-airs-demo-portal', lane: airsEnabled ? 'airs' : 'none', stream: 'on' },
+    traceId,
+    // Already buildAigwClient's default, stated because this path depends on it:
+    // a cache HIT replays the stored answer with only the input check — no
+    // output scan, no verdict chunk — and the demo would silently show nothing.
+    cacheForceRefresh: true,
+  })
+
+  const t0 = Date.now()
+  const callStart = perfNow()
+  let hookResults = null, blockedHook = null, text = '', usage = null, finishReason = null
+  let firstToken = null, lastToken = null, completionId = null, servedModel = null, provider = null, gwHeaders = null
+  try {
+    const cap = await captureHttp(() => client.chat.completions.create({
+      model,
+      messages: [{ role: 'user', content: prompt }],
+      max_tokens: 1024,
+      stream: true,
+      stream_options: { include_usage: true },
+    }))
+    const stream = cap.value
+    try { gwHeaders = normalizeGatewayHeaders(stream?.response?.headers) } catch { /* headers are optional */ }
+
+    for await (const chunk of stream) {
+      const hr = chunk?.hook_results
+      if (hr) {
+        hookResults = mergeHooks(hookResults, hr)
+        if (hr.before_request_hooks?.length) onHooks?.('input', stageFromHook(hr.before_request_hooks, 'prompt'))
+        if (hr.after_request_hooks?.length) onHooks?.('output', stageFromHook(hr.after_request_hooks, 'response'))
+        // A failed input check ends the turn before the model is called.
+        const failedIn = (hr.before_request_hooks || []).find((h) => h?.verdict === false)
+        if (failedIn) { blockedHook = failedIn; break }
+        continue
+      }
+      completionId ??= chunk?.id ?? null
+      servedModel ??= chunk?.model ?? null
+      provider ??= chunk?.provider ?? null
+      if (chunk?.usage) usage = chunk.usage
+      const choice = chunk?.choices?.[0]
+      if (choice?.finish_reason) finishReason = choice.finish_reason
+      const token = choice?.delta?.content || ''
+      if (token) {
+        const at = perfNow()
+        if (firstToken == null) firstToken = at
+        lastToken = at
+        text += token
+        onToken?.(token)
+      }
+    }
+  } catch (e) {
+    // A hard deny (HTTP 446) is thrown before any chunk arrives.
+    const parsed = parseScmBlock(e)
+    if (!parsed.blockedHook) throw new Error(parsed.raw.slice(0, 300))
+    hookResults = mergeHooks(hookResults, parsed.hookResults)
+    blockedHook = parsed.blockedHook
+  }
+  const callEnd = perfNow()
+
+  const blocked = !!blockedHook
+  // The output check failed but the text is already on the user's screen.
+  const outputFlagged = !blocked && (hookResults?.after_request_hooks || []).some((h) => h?.verdict === false)
+  return {
+    streamed: true,
+    text: blocked ? '' : text,
+    blocked,
+    outputFlagged,
+    blockReason: blocked ? 'blocked by the AI-GW AIRS guardrail' : null,
+    inputScan: stageFromHook(hookResults?.before_request_hooks, 'prompt'),
+    outputScan: stageFromHook(hookResults?.after_request_hooks, 'response'),
+    hookResults,
+    laneMode: mode,
+    model,
+    latencyMs: Date.now() - t0,
+    tokens: {
+      input: usage?.prompt_tokens ?? null,
+      output: usage?.completion_tokens ?? null,
+      total: usage?.total_tokens ?? null,
+    },
+    finishReason,
+    ttftMs: firstToken != null ? Math.round(firstToken - callStart) : null,
+    streamMs: firstToken != null && lastToken != null ? Math.round(lastToken - firstToken) : null,
+    gateway: {
+      baseUrl: SCM_ENV.baseUrl,
+      configId: configId ?? null,
+      lane: airsEnabled ? 'protected' : 'unprotected',
+      headers: gwHeaders,
+      completionId,
+      servedModel,
+      provider: provider ?? gwHeaders?.provider ?? null,
+      cachedTokens: usage?.prompt_tokens_details?.cached_tokens ?? null,
+      hooks: summarizeHooks(hookResults),
+      breakdown: gatewayBreakdown(hookResults, callStart, callEnd, { alignEnd: true }),
       callStart,
       callEnd,
     },

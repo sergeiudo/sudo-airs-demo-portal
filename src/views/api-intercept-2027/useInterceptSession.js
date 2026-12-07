@@ -51,6 +51,11 @@ export function useInterceptSession() {
    */
   useEffect(() => { dispatch({ type: 'SET_PROTECTION', payload: true }) }, [dispatch])
 
+  // Tell the header's Streaming pill which target is live: the switch is wired
+  // to the AI-GW backend only, and says "n/a here" on the others.
+  useEffect(() => { dispatch({ type: 'SET_STREAM_TARGET', payload: backend }) }, [dispatch, backend])
+  useEffect(() => () => dispatch({ type: 'SET_STREAM_TARGET', payload: null }), [dispatch])
+
   /**
    * Changing target starts a fresh session.
    *

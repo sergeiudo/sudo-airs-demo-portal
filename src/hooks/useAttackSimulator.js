@@ -37,6 +37,65 @@ function newSessionTraceId() {
   return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
 }
 
+/**
+ * Read a Server-Sent Events body frame by frame. /api/chat answers with SSE
+ * when the header's Streaming switch is on and the AI-GW backend takes it:
+ * `token` frames, `hooks` frames (each guardrail verdict as it lands), then one
+ * `done` frame with the same payload the buffered path returns as JSON.
+ */
+async function readSse(res, onEvent) {
+  const reader = res.body.getReader()
+  const dec = new TextDecoder()
+  let buf = ''
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buf += dec.decode(value, { stream: true })
+    let i
+    while ((i = buf.indexOf('\n\n')) >= 0) {
+      const frame = buf.slice(0, i)
+      buf = buf.slice(i + 2)
+      let event = 'message'
+      let data = ''
+      for (const line of frame.split('\n')) {
+        if (line.startsWith('event:')) event = line.slice(6).trim()
+        else if (line.startsWith('data:')) data += line.slice(5).trim()
+      }
+      if (!data) continue
+      let parsed = null
+      try { parsed = JSON.parse(data) } catch { continue }
+      onEvent(event, parsed)
+    }
+  }
+}
+
+/** The transcript's assistant record for one /api/chat payload. */
+function assistantFrom(data, msgId, payload, attackMeta) {
+  const { chatResponse, ...telemetry } = data
+  return {
+    id: msgId,
+    role: 'assistant',
+    content: chatResponse?.content ?? null,
+    blocked: chatResponse?.blocked ?? false,
+    blockReason: chatResponse?.block_reason ?? null,
+    // Streamed answer that the AIRS output scan flagged after delivery.
+    flagged: chatResponse?.flagged ?? false,
+    flagReason: chatResponse?.flag_reason ?? null,
+    // verdict: BLOCKED | FLAGGED | ALLOWED (AIRS) | DIRECT (no protection)
+    verdict: telemetry.summary ? telemetry.summary.verdict : 'DIRECT',
+    riskScore: null,
+    tokensIn: data.llm?.tokens_in ?? null,
+    tokensOut: data.llm?.tokens_out ?? null,
+    timestamp: new Date().toISOString(),
+    traceId: data.trace_id ?? null,
+    // The MCP step trace rides on the message rather than only on
+    // activeTelemetry, so scrolling back through a demo keeps each trace
+    // attached to the turn that produced it.
+    mcp: data.mcp ?? null,
+    telemetry: { ...telemetry, chatResponse, prompt: payload, attackMeta },
+  }
+}
+
 const WELCOME = {
   id: 'welcome',
   role: 'system',
@@ -46,7 +105,7 @@ const WELCOME = {
 
 export function useAttackSimulator() {
   const { state, dispatch } = useAppContext()
-  const { isProtected } = state
+  const { isProtected, streaming } = state
   const [messages, setMessages] = useState([WELCOME])
   const [activeTelemetry, setActiveTelemetry] = useState(null)
   const [isLoading, setIsLoading] = useState(false)
@@ -110,8 +169,53 @@ export function useAttackSimulator() {
           mcpEnabled,
           mcpServer,
           sessionTraceId,
+          // The header's Streaming switch. Only the AI-GW backend honours it;
+          // the server ignores it everywhere else.
+          stream: streaming,
         }),
       })
+
+      const msgId = `msg-${Date.now()}-assistant`
+
+      // ── Streamed answer: the record appears with the first token and grows;
+      // the verdicts and the final payload replace it when the stream ends.
+      if ((res.headers.get('content-type') || '').includes('text/event-stream')) {
+        let text = ''
+        let started = false
+        let final = null
+        let failure = null
+        const live = { inputScan: null, outputScan: null }
+        const placeholder = () => ({
+          id: msgId, role: 'assistant', content: text, streaming: true, verdict: 'STREAMING', blocked: false,
+          timestamp: new Date().toISOString(),
+          telemetry: { summary: { model: `${backend}/${modelId ?? ''}` }, ...live, prompt: payload, attackMeta },
+        })
+        await readSse(res, (event, d) => {
+          if (event === 'token') {
+            text += d.text
+            if (!started) { started = true; setMessages((prev) => [...prev, placeholder()]) }
+            else setMessages((prev) => prev.map((m) => (m.id === msgId ? { ...m, content: text } : m)))
+          } else if (event === 'hooks') {
+            live[d.phase === 'output' ? 'outputScan' : 'inputScan'] = d.scan
+            if (started) setMessages((prev) => prev.map((m) => (m.id === msgId ? { ...m, telemetry: { ...m.telemetry, ...live } } : m)))
+          } else if (event === 'done') {
+            final = d
+          } else if (event === 'error') {
+            failure = d.error
+          }
+        })
+        const rec = final
+          ? assistantFrom(final, msgId, payload, attackMeta)
+          : { ...makeErrorMessage(`Server error: ${failure ?? 'the stream ended without a result'}`), id: msgId }
+        setMessages((prev) => (started ? prev.map((m) => (m.id === msgId ? rec : m)) : [...prev, rec]))
+        if (final) {
+          const { chatResponse, ...telemetry } = final
+          setActiveTelemetry({ ...telemetry, chatResponse })
+          const url = buildScmUrl(telemetry.inputScan, backend)
+          if (url) dispatch({ type: 'SET_SCM_URL', payload: url })
+        }
+        return
+      }
 
       const data = await res.json()
 
@@ -121,31 +225,7 @@ export function useAttackSimulator() {
       }
 
       const { chatResponse, ...telemetry } = data
-
-      // verdict: BLOCKED | ALLOWED (AIRS) | DIRECT (no protection)
-      const verdict = telemetry.summary
-        ? telemetry.summary.verdict
-        : 'DIRECT'
-
-      const msgId = `msg-${Date.now()}-assistant`
-      setMessages(prev => [...prev, {
-        id: msgId,
-        role: 'assistant',
-        content: chatResponse?.content ?? null,
-        blocked: chatResponse?.blocked ?? false,
-        blockReason: chatResponse?.block_reason ?? null,
-        verdict,
-        riskScore: null,
-        tokensIn: data.llm?.tokens_in ?? null,
-        tokensOut: data.llm?.tokens_out ?? null,
-        timestamp: new Date().toISOString(),
-        traceId: data.trace_id ?? null,
-        // The MCP step trace rides on the message rather than only on
-        // activeTelemetry, so scrolling back through a demo keeps each trace
-        // attached to the turn that produced it.
-        mcp: data.mcp ?? null,
-        telemetry: { ...telemetry, chatResponse, prompt: payload, attackMeta },
-      }])
+      setMessages(prev => [...prev, assistantFrom(data, msgId, payload, attackMeta)])
       setActiveTelemetry({ ...telemetry, chatResponse })
       hydrateReports(msgId, telemetry)
 
@@ -156,7 +236,7 @@ export function useAttackSimulator() {
     } finally {
       setIsLoading(false)
     }
-  }, [isProtected, hydrateReports, sessionTraceId])
+  }, [isProtected, streaming, hydrateReports, sessionTraceId, dispatch])
 
   // MCP attacks route through /api/mcp/invoke → real MCP server + real AIRS two-stage scan
   const sendMcpAttack = useCallback(async (attack, backend, modelId) => {

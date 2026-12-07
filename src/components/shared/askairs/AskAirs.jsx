@@ -8,7 +8,7 @@ import { shade, bandDots, bandGlass } from '../../../views/home-2027/band'
 import { deepBand } from '../../../views/runtime-launch/diagramKit'
 import { CopyIcon } from '../../../views/developer-corner/CodeTabs'
 import { Tip } from '../Tip'
-import { useWidgetFit, pillBox, pillClass } from '../headerFit'
+import { useWidgetFit, FIT_ICONS, pillBox, pillClass } from '../headerFit'
 import { useAskStore, openAskAirs, closeAskAirs, askAirs, removeAsk, clearAsks, indexLine, requestAskView } from './askStore'
 import { ASK_TONE, focusCls, inkOn, AnswerBody, AnswerFoot, ResearchSteps, SourceRow, plainAnswer } from './AskParts'
 
@@ -35,7 +35,7 @@ export const ASK_SUGGESTIONS = [
 
 export function AskAirsButton({ t, variant = 'bar' }) {
   const band = variant === 'band'
-  const iconOnly = useWidgetFit() >= 4
+  const iconOnly = useWidgetFit() >= FIT_ICONS
   const [hot, setHot] = useState(false)
   return (
     <Tip title="Ask AIRS" text="Your Prisma AIRS sidekick — it searches the official docs, reads the pages and answers with sources.">

@@ -120,7 +120,11 @@ export const label = {
 export function verdictOf(message) {
   if (!message) return 'idle'
   if (message.verdict === 'ERROR') return 'error'
+  if (message.streaming) return 'streaming'
   if (message.blocked) return 'blocked'
+  // Streamed answer the AIRS output scan flagged after it was delivered: the
+  // scan said block, nothing could be enforced. Not a pass, not an intercept.
+  if (message.verdict === 'FLAGGED' || message.flagged) return 'flagged'
   if (message.verdict === 'DIRECT') return 'unscanned'
   return 'passed'
 }
@@ -128,6 +132,8 @@ export function verdictOf(message) {
 export const VERDICT_META = {
   passed:    { label: 'PASSED',      color: SIGNAL.pass,  note: 'cleared every scan' },
   blocked:   { label: 'INTERCEPTED', color: SIGNAL.block, note: 'stopped at the scan' },
+  flagged:   { label: 'FLAGGED',     color: SIGNAL.warn,  note: 'delivered, then flagged by AIRS — not enforced' },
+  streaming: { label: 'STREAMING',   color: SIGNAL.live,  note: 'tokens arriving' },
   unscanned: { label: 'UNSCANNED',   color: SIGNAL.warn,  note: 'AIRS was off — nothing inspected' },
   error:     { label: 'FAULT',       color: SIGNAL.warn,  note: 'the call did not complete' },
   idle:      { label: 'STANDBY',     color: SIGNAL.idle,  note: '' },

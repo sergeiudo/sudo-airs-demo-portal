@@ -3,6 +3,7 @@ import { motion, useReducedMotion } from 'framer-motion'
 import { Plus, Power } from 'lucide-react'
 import { FONT } from '../api-intercept-2027/tokens'
 import { shade, bandGlass } from '../home-2027/band'
+import { useWidgetFit, FIT_ACTIONS } from '../../components/shared/headerFit'
 
 /**
  * SessionActions — the runtime pillar's controls on the unified header.
@@ -14,6 +15,9 @@ import { shade, bandGlass } from '../home-2027/band'
  */
 export function SessionActions({ t, tone, isProtected, onToggleProtection, onNewSession }) {
   const reduce = useReducedMotion()
+  // On a tight header, New session gives way (icon only) before the portal
+  // widgets lose their words. The AIRS switch always keeps its words.
+  const compact = useWidgetFit() >= FIT_ACTIONS
   const sh = shade(tone)
   const focus = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white'
   return (
@@ -33,11 +37,12 @@ export function SessionActions({ t, tone, isProtected, onToggleProtection, onNew
         <Power size={12} style={{ opacity: 0.6 }} aria-hidden="true" />
       </button>
       <button type="button" onClick={onNewSession} title="Clear the transcript and start a fresh session"
-              className={`inline-flex flex-shrink-0 items-center gap-1.5 rounded-full px-3 whitespace-nowrap ${focus}`}
-              style={{ height: 30, fontFamily: FONT.prose, fontSize: 12.5, fontWeight: 600, ...bandGlass, transition: 'background 160ms ease' }}
+              aria-label={compact ? 'New session' : undefined}
+              className={`inline-flex flex-shrink-0 items-center gap-1.5 rounded-full whitespace-nowrap ${compact ? 'justify-center' : 'px-3'} ${focus}`}
+              style={{ height: 30, ...(compact ? { width: 30 } : {}), fontFamily: FONT.prose, fontSize: 12.5, fontWeight: 600, ...bandGlass, transition: 'background 160ms ease' }}
               onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(0,0,0,0.34)' }}
               onMouseLeave={(e) => { e.currentTarget.style.background = bandGlass.background }}>
-        <Plus size={13} aria-hidden="true" /> New session
+        <Plus size={13} aria-hidden="true" />{!compact && ' New session'}
       </button>
     </>
   )
