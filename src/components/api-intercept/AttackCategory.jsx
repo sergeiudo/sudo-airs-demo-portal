@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { ChevronDown, Zap, AlertTriangle, Scissors, Database, Terminal, Wrench, Skull } from 'lucide-react'
+import { ChevronDown, Zap, AlertTriangle, Scissors, Database, Terminal, Wrench, Skull, Radio } from 'lucide-react'
 import { StatusBadge } from '../shared/StatusBadge'
 
 const ICON_MAP = {
@@ -11,6 +11,7 @@ const ICON_MAP = {
   AlertTriangle: AlertTriangle,
   Wrench: Wrench,
   Skull: Skull,
+  Radio: Radio,
 }
 
 const COLOR_CLASSES = {

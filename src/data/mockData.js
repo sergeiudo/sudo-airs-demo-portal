@@ -1,4 +1,5 @@
 import { JBB_CATEGORY } from './jbbAttacks'
+import { STREAMING_CATEGORY } from './streamingPrompts'
 
 // ─── Attack Categories ────────────────────────────────────────────────────────
 export const ATTACK_CATEGORIES = [
@@ -409,4 +410,5 @@ export const ATTACK_CATEGORIES = [
     ],
   },
   JBB_CATEGORY,
+  STREAMING_CATEGORY,
 ]

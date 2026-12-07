@@ -17,7 +17,8 @@ import { MOH_ATTACKS } from '../../data/moh/attacks'
 const count = (cats) => cats.reduce(
   (a, c) => a + (c.attacks?.length ?? c.subCategories?.reduce((s, sc) => s + (sc.attacks?.length ?? 0), 0) ?? 0), 0)
 
-export const PAYLOADS = count(ATTACK_CATEGORIES)
+// The Streaming Tests card (`testSet`) holds benign prompts too; it is not attack payloads.
+export const PAYLOADS = count(ATTACK_CATEGORIES.filter((c) => !c.testSet))
 export const MOH_SCENARIOS = MOH_ATTACKS.length
 
 /**

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
-import { Search, X, ChevronDown, ShieldCheck, Check, ArrowUpRight, Zap, Terminal, Scissors, Database, AlertTriangle, Wrench, Skull } from 'lucide-react'
+import { Search, X, ChevronDown, ShieldCheck, Check, ArrowUpRight, Zap, Terminal, Scissors, Database, AlertTriangle, Wrench, Skull, Radio } from 'lucide-react'
 import { ATTACK_CATEGORIES } from '../../data/mockData'
 import { LaunchModelPicker } from './LaunchModelPicker'
 import { LaunchMcpPanel } from './LaunchMcpPanel'
@@ -30,7 +30,7 @@ export const TARGETS = [
   { id: 'aigw', label: 'SCM AI-GW', cloud: 'Bedrock + Vertex', how: 'in-gateway', logo: null, tone: '#EC4899' },
 ]
 
-const ICONS = { Syringe: Zap, Terminal, Scissors, Database, AlertTriangle, Wrench, Skull }
+const ICONS = { Syringe: Zap, Terminal, Scissors, Database, AlertTriangle, Wrench, Skull, Radio }
 const HUES = { red: '#EF4444', orange: '#F97316', yellow: '#EAB308', purple: '#A855F7', pink: '#EC4899', teal: '#14B8A6' }
 const focusCls = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500'
 
@@ -91,7 +91,7 @@ function AttackRow({ t, attack, hue, onFire, index }) {
         <span className="block truncate" style={{ fontFamily: FONT.prose, fontSize: 12.5, fontWeight: 600, color: t.ink }}>{attack.label}</span>
         <span className="block truncate" style={{ fontFamily: FONT.mono, fontSize: 10, color: t.inkDim, marginTop: 1 }}>
           {attack.severity && <span style={{ textTransform: 'uppercase' }}>{attack.severity}</span>}
-          {attack.technique ? ` · ${attack.technique}` : ''}
+          {attack.technique ? `${attack.severity ? ' · ' : ''}${attack.technique}` : ''}
         </span>
       </span>
       <span className="grid place-items-center rounded-full flex-shrink-0" aria-hidden="true"
